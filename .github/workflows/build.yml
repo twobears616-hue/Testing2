@@ -91,7 +91,6 @@ jobs:
           import net.minecraft.client.Minecraft;
           import net.minecraft.client.CloudStatus;
           import net.minecraft.client.gui.components.EditBox;
-          import net.minecraft.client.gui.screens.options.OptionsScreen;
           import net.minecraft.client.input.MouseButtonEvent;
           import net.minecraft.world.item.Item;
           import net.minecraft.world.item.Items;
@@ -115,7 +114,7 @@ jobs:
               static final String[] MODS = {"Fullbright", "Drop All", "Toggle Sprint", "FPS", "CPS", "Ping",
                       "Coordinates", "Direction", "Clock", "Keystrokes", "Armor HUD", "Hitboxes", "FPS Boost", "JEI", "NoHurtCam", "Animations",
                   "Small Items", "Block Overlay", "Fast XP", "No Crystal Effect",
-                  "Texture Packs", "Tiers"};
+                  "Health Indicator", "Shield Status", "Texture Packs", "Tiers"};
               public static final Set<String> ON = new HashSet<>();
               private final List<Long> clicks = new ArrayList<>();
               private boolean shiftWas, attackWas, brightWas;
@@ -123,7 +122,6 @@ jobs:
               @Override
               public void onInitializeClient() {
                   load();
-                  loadModuleSettings();
                   ClientTickEvents.END_CLIENT_TICK.register(this::tick);
                   HudRenderCallback.EVENT.register((g, delta) -> hud(g));
                   ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> {
@@ -249,98 +247,14 @@ jobs:
                   }
               }
 
-              private static final Properties MODULE_SETTINGS = new Properties();
-              private static Path moduleSettingsFile() {
-                  return FabricLoader.getInstance().getConfigDir().resolve("moonbun-module-settings.properties");
-              }
-              private static void loadModuleSettings() {
-                  try {
-                      if (Files.exists(moduleSettingsFile())) {
-                          try (var in = Files.newInputStream(moduleSettingsFile())) { MODULE_SETTINGS.load(in); }
-                      }
-                  } catch (Exception e) {
-                      System.err.println("MoonBun could not load module settings: " + e);
-                  }
-              }
-              static String setting(String key, String fallback) {
-                  return MODULE_SETTINGS.getProperty(key, fallback);
-              }
-              static void setSetting(String key, String value) {
-                  MODULE_SETTINGS.setProperty(key, value);
-                  try (var out = Files.newOutputStream(moduleSettingsFile())) {
-                      MODULE_SETTINGS.store(out, "MoonBun module settings");
-                  } catch (Exception e) {
-                      System.err.println("MoonBun could not save module settings: " + e);
-                  }
-              }
-
-              static class ModSettingsScreen extends Screen {
-                  private final String mod;
-                  private final Screen parent;
-                  ModSettingsScreen(String mod, Screen parent) {
-                      super(Component.literal(mod + " Settings"));
-                      this.mod = mod;
-                      this.parent = parent;
-                  }
-                  @Override
-                  protected void init() {
-                      int y = height / 2 - 54;
-                      addRenderableWidget(Button.builder(Component.literal("Back"), b -> minecraft.setScreen(parent))
-                              .bounds(width / 2 - 100, y + 116, 200, 20).build());
-                      if (mod.equals("Block Overlay")) {
-                          addCycle("Outline color", "block_overlay_color",
-                                  new String[]{"Purple", "Cyan", "Red", "White", "Green"}, "Purple", y);
-                          addCycle("Outline size", "block_overlay_size",
-                                  new String[]{"Thin", "Normal", "Thick", "Extra Thick"}, "Thick", y + 26);
-                      } else if (mod.equals("Small Items")) {
-                          addCycle("Item size", "small_items_size",
-                                  new String[]{"Tiny", "Small", "Normal"}, "Small", y);
-                      } else if (mod.equals("Fast XP")) {
-                          addCycle("Throw speed", "fast_xp_speed",
-                                  new String[]{"Fast", "Very Fast", "Maximum"}, "Maximum", y);
-                      } else if (mod.equals("FPS Boost")) {
-                          addCycle("Render distance", "fps_boost_distance",
-                                  new String[]{"4 chunks", "6 chunks", "8 chunks", "12 chunks"}, "6 chunks", y);
-                      } else {
-                          addRenderableWidget(Button.builder(Component.literal("This module has no extra options yet"), b -> {})
-                                  .bounds(width / 2 - 120, y, 240, 20).build());
-                      }
-                      if (!mod.equals("JEI") && !mod.equals("Animations") && !mod.equals("Texture Packs")
-                              && !mod.equals("FPS Boost")) {
-                          Button state = Button.builder(Component.literal("Module: " + (enabled(mod) ? "ON" : "OFF")), b -> {
-                              click(mod);
-                              b.setMessage(Component.literal("Module: " + (enabled(mod) ? "ON" : "OFF")));
-                          }).bounds(width / 2 - 100, y + 82, 200, 20).build();
-                          addRenderableWidget(state);
-                      }
-                  }
-                  private void addCycle(String label, String key, String[] values, String fallback, int y) {
-                      Button button = Button.builder(Component.literal(label + ": " + setting(key, fallback)), b -> {
-                          String current = setting(key, fallback);
-                          int index = 0;
-                          for (int i = 0; i < values.length; i++) if (values[i].equals(current)) index = i;
-                          String next = values[(index + 1) % values.length];
-                          setSetting(key, next);
-                          b.setMessage(Component.literal(label + ": " + next));
-                      }).bounds(width / 2 - 100, y, 200, 20).build();
-                      addRenderableWidget(button);
-                  }
-                  @Override
-                  public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
-                      renderBackground(g, mouseX, mouseY, delta);
-                      g.drawCenteredString(font, mod + " Settings", width / 2, height / 2 - 82, 0xFFFFFFFF);
-                      super.render(g, mouseX, mouseY, delta);
-                  }
-                  @Override public boolean isPauseScreen() { return false; }
-              }
-
                       static class Menu extends Screen {
-                  private record Hit(int x, int y, int w, int h, Runnable run, Runnable rightRun) {}
+                  private record Hit(int x, int y, int w, int h, Runnable run) {}
                   private static final String[] TABS = {"All", "HUD", "PvP", "Other"};
                   private static final List<String> HUD = List.of("FPS", "CPS", "Ping", "Coordinates",
                           "Direction", "Clock", "Keystrokes", "Armor HUD");
                   private static final List<String> PVP = List.of("CPS", "Keystrokes", "Armor HUD",
-                          "Toggle Sprint", "Hitboxes", "NoHurtCam", "Fast XP", "No Crystal Effect", "Tiers");
+                          "Toggle Sprint", "Hitboxes", "NoHurtCam", "Fast XP", "No Crystal Effect",
+                          "Health Indicator", "Shield Status", "Tiers");
                   // moon and bunny logo, drawn in pixels
                   private static final String[] LOGO = {
                       "......#..#......", ".....##.##......", ".....##.##......", "...#.##.##......",
@@ -349,8 +263,8 @@ jobs:
                       "..############..", "....########....", };
                   private final List<Hit> hits = new ArrayList<>();
                   private String tab = "All";
+                  private int targetScrollRow;
                   private float scrollPosition;
-                  private float targetScrollPosition;
                   private EditBox search;
                   private final long opened = System.currentTimeMillis();
 
@@ -372,7 +286,7 @@ jobs:
                   protected void init() {
                       search = new EditBox(font, left() + 108, top() + 7, 150, 14, Component.literal("Search"));
                       search.setHint(Component.literal("Search mods..."));
-                      search.setResponder(s -> { scrollPosition = 0; targetScrollPosition = 0; });
+                      search.setResponder(s -> { targetScrollRow = 0; scrollPosition = 0; });
                       addRenderableWidget(search);
                   }
 
@@ -408,12 +322,7 @@ jobs:
                       } else if (mod.equals("Hitboxes")) {
                           mc.debugEntries.toggleStatus(DebugScreenEntries.ENTITY_HITBOXES);
                       } else if (mod.equals("FPS Boost")) {
-                          mc.options.renderDistance().set(switch (setting("fps_boost_distance", "6 chunks")) {
-                              case "4 chunks" -> 4;
-                              case "8 chunks" -> 8;
-                              case "12 chunks" -> 12;
-                              default -> 6;
-                          });
+                          mc.options.renderDistance().set(6);
                           mc.options.simulationDistance().set(5);
                           mc.options.entityShadows().set(false);
                           mc.options.cloudStatus().set(CloudStatus.OFF);
@@ -443,6 +352,8 @@ jobs:
                           case "NoHurtCam" -> Items.SHIELD;
                           case "Fast XP" -> Items.EXPERIENCE_BOTTLE;
                           case "No Crystal Effect" -> Items.END_CRYSTAL;
+                          case "Health Indicator" -> Items.GOLDEN_CARROT;
+                          case "Shield Status" -> Items.SHIELD;
                           case "Small Items" -> Items.GOLDEN_APPLE;
                           case "Block Overlay" -> Items.GRASS_BLOCK;
                           case "Texture Packs" -> Items.PAINTING;
@@ -510,8 +421,6 @@ jobs:
                       small(g, "MoonBun", x + 26, y + 38, 0xFFC4B5FD);
                       button(g, "Mods", x + 4, y + 56, 44, true, () -> {});
                       button(g, "Animate", x + 4, y + 74, 44, false, () -> click("Animations"));
-                      button(g, "Settings", x + 4, y + 200, 44, false,
-                              () -> minecraft.setScreen(new OptionsScreen(this, minecraft.options)));
                       g.drawString(font, "Mods", x + 62, y + 10, 0xFFFFFFFF);
                       button(g, "Reset", x + 264, y + 7, 26, false, () -> {
                           ON.clear();
@@ -529,41 +438,38 @@ jobs:
                       }
                       int totalRows = Math.max(1, (shown.size() + 3) / 4);
                       int visibleRows = 3;
-                      float maxScroll = Math.max(0, totalRows - visibleRows);
-                      targetScrollPosition = Math.max(0, Math.min(targetScrollPosition, maxScroll));
-                      // Ease toward the wheel target instead of jumping between rows.
-                      scrollPosition += (targetScrollPosition - scrollPosition) * 0.22f;
-                      if (Math.abs(targetScrollPosition - scrollPosition) < 0.001f) scrollPosition = targetScrollPosition;
+                      targetScrollRow = Math.max(0, Math.min(targetScrollRow, Math.max(0, totalRows - visibleRows)));
+                      // Ease toward the requested row for fluid, non-jumping scrolling.
+                      scrollPosition += (targetScrollRow - scrollPosition) * Math.min(1f, Math.max(0.08f, delta * 0.28f));
+                      if (Math.abs(targetScrollRow - scrollPosition) < 0.01f) scrollPosition = targetScrollRow;
+                      int firstRow = Math.max(0, (int) Math.floor(scrollPosition));
+                      int lastRow = Math.min(totalRows, (int) Math.ceil(scrollPosition) + visibleRows);
                       g.enableScissor(x + 56, y + 28, x + 312, y + 180);
-                      for (int i = 0; i < shown.size(); i++) {
-                          int row = i / 4;
-                          float rowY = y + 28 + (row - scrollPosition) * 52f;
-                          if (rowY < y - 48 || rowY > y + 180) continue;
+                      for (int i = firstRow * 4; i < Math.min(shown.size(), lastRow * 4); i++) {
                           String mod = shown.get(i);
                           int cx = x + 56 + (i % 4) * 64;
-                          int cy = Math.round(rowY);
+                          int cy = y + 28 + Math.round(((i / 4) - scrollPosition) * 52);
                           boolean hover = mouseX >= cx && mouseX < cx + 60 && mouseY >= cy && mouseY < cy + 48;
                           g.fill(cx, cy, cx + 60, cy + 48, hover ? 0xFF2C2C3A : 0xFF1C1C26);
                           g.fill(cx, cy + 34, cx + 60, cy + 48, enabled(mod) ? 0xFF8B5CF6 : 0xFF2A2A35);
                           g.renderItem(new ItemStack(icon(mod)), cx + 22, cy + 9);
                           small(g, mod, cx + 30, cy + 38, 0xFFFFFFFF);
-                          hits.add(new Hit(cx, cy, 60, 48, () -> click(mod),
-                                  () -> minecraft.setScreen(new ModSettingsScreen(mod, this))));
+                          hits.add(new Hit(cx, cy, 60, 48, () -> click(mod)));
                       }
                       g.disableScissor();
                       if (totalRows > visibleRows) {
-                          small(g, "Scroll " + (Math.round(scrollPosition) + 1) + "/" + (totalRows - visibleRows + 1),
+                          small(g, "Scroll " + (targetScrollRow + 1) + "/" + (totalRows - visibleRows + 1),
                                   x + 238, y + 174, 0xFFAAAAAA);
                       }
                       for (int i = 0; i < TABS.length; i++) {
                           String name = TABS[i];
                           button(g, name, x + 84 + i * 50, y + 186, 46, tab.equals(name), () -> {
                               tab = name;
+                              targetScrollRow = 0;
                               scrollPosition = 0;
-                              targetScrollPosition = 0;
                           });
                       }
-                      small(g, "Wheel: scroll | Right-click: settings", x + 184, y + 207, 0xFFAAAAAA);
+                      small(g, "Use mouse wheel to scroll", x + 184, y + 207, 0xFFAAAAAA);
                       super.render(g, mouseX, mouseY, delta);
                       g.pose().popMatrix();
                   }
@@ -575,11 +481,10 @@ jobs:
                       if (super.mouseClicked(event, doubled)) return true;
                       if (System.currentTimeMillis() - opened < 1000) return false;
                       for (Hit hit : List.copyOf(hits)) {
-                          // Left-click toggles; right-click opens that module's settings.
-                          if (event.x() >= hit.x() && event.x() < hit.x() + hit.w()
+                          if (event.buttonInfo().button() == 0
+                                  && event.x() >= hit.x() && event.x() < hit.x() + hit.w()
                                   && event.y() >= hit.y() && event.y() < hit.y() + hit.h()) {
-                              if (event.buttonInfo().button() == 1 && hit.rightRun() != null) hit.rightRun().run();
-                              else if (event.buttonInfo().button() == 0) hit.run().run();
+                              hit.run().run();
                               return true;
                           }
                       }
@@ -593,8 +498,8 @@ jobs:
                       double localY = (mouseY - offY()) / s;
                       if (localX >= 56 && localX <= 312 && localY >= 28 && localY <= 180 && scrollY != 0) {
                           int rows = Math.max(1, (filteredCount() + 3) / 4);
-                          targetScrollPosition = Math.max(0, Math.min(rows - 3,
-                                  targetScrollPosition - scrollY * 1.15f));
+                          targetScrollRow = Math.max(0, Math.min(Math.max(0, rows - 3),
+                                  targetScrollRow + (scrollY < 0 ? 1 : -1)));
                           return true;
                       }
                       return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
@@ -1053,11 +958,7 @@ jobs:
                       PoseStack pose, SubmitNodeCollector collector, int light, CallbackInfo ci) {
                   pose.pushPose();
                   if (MyClient.ON.contains("Small Items")) {
-                      float scale = switch (MyClient.setting("small_items_size", "Small")) {
-                          case "Tiny" -> 0.4f;
-                          case "Normal" -> 0.8f;
-                          default -> 0.6f;
-                      };
+                      float scale = 0.6f;
                       pose.scale(scale, scale, scale);
                   }
               }
@@ -1084,25 +985,13 @@ jobs:
               @ModifyVariable(method = "renderHitOutline", at = @At("HEAD"), argsOnly = true, ordinal = 0)
               private int moonbun$color(int color) {
                   if (!MyClient.ON.contains("Block Overlay")) return color;
-                  return switch (MyClient.setting("block_overlay_color", "Purple")) {
-                      case "Cyan" -> 0xFF35D9FF;
-                      case "Red" -> 0xFFFF4545;
-                      case "White" -> 0xFFFFFFFF;
-                      case "Green" -> 0xFF55E68A;
-                      default -> 0xFF8B5CF6;
-                  };
+                  return 0xFF8B5CF6;
               }
 
               @ModifyVariable(method = "renderHitOutline", at = @At("HEAD"), argsOnly = true, ordinal = 0)
               private float moonbun$width(float width) {
                   if (!MyClient.ON.contains("Block Overlay")) return width;
-                  float factor = switch (MyClient.setting("block_overlay_size", "Thick")) {
-                      case "Thin" -> 1.5f;
-                      case "Normal" -> 2.0f;
-                      case "Extra Thick" -> 3.5f;
-                      default -> 2.5f;
-                  };
-                  return width * factor;
+                  return width * 2.5f;
               }
           }
           EOF
@@ -1465,13 +1354,28 @@ jobs:
           @Mixin(Player.class)
           public class TierMixin {
               @Inject(method = "getDisplayName", at = @At("RETURN"), cancellable = true)
-              private void moonbun$tier(CallbackInfoReturnable<Component> cir) {
+              private void moonbun$overheadInfo(CallbackInfoReturnable<Component> cir) {
                   Player player = (Player) (Object) this;
-                  if (!player.level().isClientSide() || !MyClient.ON.contains("Tiers")) return;
-                  String tier = Tiers.get(player.getUUID());
-                  if (tier.isEmpty()) return;
-                  cir.setReturnValue(Component.literal("[" + tier + "] ")
-                          .withStyle(ChatFormatting.GOLD).append(cir.getReturnValue()));
+                  if (!player.level().isClientSide()) return;
+                  Component name = cir.getReturnValue();
+                  if (MyClient.ON.contains("Tiers")) {
+                      String tier = Tiers.get(player.getUUID());
+                      if (!tier.isEmpty()) name = Component.literal("[" + tier + "] ")
+                              .withStyle(ChatFormatting.GOLD).append(name);
+                  }
+                  if (MyClient.ON.contains("Health Indicator")) {
+                      String hp = String.format(java.util.Locale.ROOT, " %.1f HP", player.getHealth());
+                      name = name.copy().append(Component.literal(hp).withStyle(ChatFormatting.RED));
+                  }
+                  if (MyClient.ON.contains("Shield Status") &&
+                          (player.getMainHandItem().is(net.minecraft.world.item.Items.SHIELD) ||
+                           player.getOffhandItem().is(net.minecraft.world.item.Items.SHIELD))) {
+                      boolean active = player.isBlocking();
+                      String state = active ? " [SHIELD ACTIVE]" : " [SHIELD DISABLED]";
+                      name = name.copy().append(Component.literal(state)
+                              .withStyle(active ? ChatFormatting.GREEN : ChatFormatting.RED));
+                  }
+                  cir.setReturnValue(name);
               }
           }
           EOF
