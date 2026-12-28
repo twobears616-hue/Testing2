@@ -6,11 +6,11 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.5.0'
       - name: Write mod files
@@ -1475,8 +1475,21 @@ jobs:
               }
           }
           EOF
-      - run: gradle build --no-daemon
-      - uses: actions/upload-artifact@v4
+      - name: Build MoonBun (show full compiler errors)
+        run: gradle build --no-daemon --stacktrace
+      - name: Upload MoonBun mod
+        uses: actions/upload-artifact@v4
+        if: success()
         with:
           name: moonbun-mod
           path: build/libs/*.jar
+          if-no-files-found: error
+      - name: Upload Gradle error reports
+        uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: moonbun-build-reports
+          path: |
+            build/reports/
+            build/tmp/compileJava/
+          if-no-files-found: ignore
