@@ -32,7 +32,7 @@ jobs:
           plugins {
               id 'net.fabricmc.fabric-loom-remap' version '1.17-SNAPSHOT'
           }
-          version = '1.8.0'
+          version = '2.1.0'
           repositories {
               maven { url = 'https://maven.blamejared.com/' }
               maven { url = 'https://api.modrinth.com/maven' }
@@ -114,7 +114,8 @@ jobs:
           public class MyClient implements ClientModInitializer {
               static final String[] MODS = {"Fullbright", "Drop All", "Toggle Sprint", "FPS", "CPS", "Ping",
                       "Coordinates", "Direction", "Clock", "Keystrokes", "Armor HUD", "Hitboxes", "FPS Boost", "JEI", "NoHurtCam", "Animations",
-                  "Small Items", "Block Overlay"};
+                  "Small Items", "Block Overlay",
+                  "Texture Packs", "Tiers"};
               public static final Set<String> ON = new HashSet<>();
               private final List<Long> clicks = new ArrayList<>();
               private boolean shiftWas, attackWas, brightWas;
@@ -253,7 +254,7 @@ jobs:
                   private static final List<String> HUD = List.of("FPS", "CPS", "Ping", "Coordinates",
                           "Direction", "Clock", "Keystrokes", "Armor HUD");
                   private static final List<String> PVP = List.of("CPS", "Keystrokes", "Armor HUD",
-                          "Toggle Sprint", "Hitboxes", "NoHurtCam");
+                          "Toggle Sprint", "Hitboxes", "NoHurtCam", "Tiers");
                   // moon and bunny logo, drawn in pixels
                   private static final String[] LOGO = {
                       "......#..#......", ".....##.##......", ".....##.##......", "...#.##.##......",
@@ -308,6 +309,10 @@ jobs:
                   private static void click(String mod) {
                       Minecraft mc = Minecraft.getInstance();
                       if (modId(mod) != null) return;
+                      if (mod.equals("Texture Packs")) {
+                          mc.setScreen(new PackScreen(mc.screen));
+                          return;
+                      }
                       if (mod.equals("Animations")) {
                           mc.setScreen(new smoothmoves.Smooth.Config());
                       } else if (mod.equals("NoHurtCam")) {
@@ -346,6 +351,8 @@ jobs:
                           case "NoHurtCam" -> Items.SHIELD;
                           case "Small Items" -> Items.GOLDEN_APPLE;
                           case "Block Overlay" -> Items.GRASS_BLOCK;
+                          case "Texture Packs" -> Items.PAINTING;
+                          case "Tiers" -> Items.NETHERITE_SWORD;
                           default -> Items.ARMOR_STAND;
                       };
                   }
@@ -485,7 +492,7 @@ jobs:
             "required": false,
             "package": "myclient.mixin",
             "compatibilityLevel": "JAVA_21",
-            "client": ["LoadingMixin", "ItemMixin", "OutlineMixin", "SkyMixin", "TitleLogoMixin"],
+            "client": ["LoadingMixin", "ItemMixin", "OutlineMixin", "SkyMixin", "TitleLogoMixin", "TierMixin"],
             "injectors": { "defaultRequire": 0 }
           }
           EOF
@@ -898,6 +905,15 @@ jobs:
                   }
                   int r = Math.max(24, h / 5);
                   int cx = w / 6, cy = h / 3;
+                  // soft pulsing glow
+                  int pulse = (int) (Math.sin(time / 900.0) * 3);
+                  for (int ring = 3; ring >= 1; ring--) {
+                      int gr = r + ring * 5 + pulse;
+                      for (int dy = -gr; dy <= gr; dy++) {
+                          int half = (int) Math.sqrt(gr * gr - dy * dy);
+                          g.fill(cx - half, cy + dy, cx + half, cy + dy + 1, 0x14F4EFD0);
+                      }
+                  }
                   for (int dy = -r; dy <= r; dy++) {
                       int half = (int) Math.sqrt(r * r - dy * dy);
                       g.fill(cx - half, cy + dy, cx + half, cy + dy + 1, 0xFFF4EFD0);
@@ -911,10 +927,32 @@ jobs:
                   for (int row = 0; row < bunny.length; row++) {
                       for (int col = 0; col < 12; col++) {
                           if (bunny[row].charAt(col) == '#') {
-                              int x = cx - 6 * s + col * s, y = cy - 6 * s + row * s;
+                              int hop = (int) (Math.abs(Math.sin(time / 450.0)) * s * 2);
+                          int x = cx - 6 * s + col * s, y = cy - 6 * s + row * s - hop;
                               g.fill(x, y, x + s, y + s, 0xFF8A82A8);
                           }
                       }
+                  }
+                  // shooting star every four seconds
+                  long cycle = time / 4000;
+                  float part = (time % 4000) / 900f;
+                  if (part < 1f) {
+                      java.util.Random shot = new java.util.Random(cycle);
+                      int startX = w / 3 + shot.nextInt(Math.max(1, w / 2));
+                      int startY = shot.nextInt(Math.max(1, h / 4));
+                      for (int i = 0; i < 14; i++) {
+                          int x = startX + (int) (part * w / 4) - i * 3;
+                          int y = startY + (int) (part * h / 5) - i * 2;
+                          g.fill(x, y, x + 2, y + 2, ((255 - i * 18) << 24) | 0xFFFFFF);
+                      }
+                  }
+                  // drifting clouds
+                  for (int i = 0; i < 4; i++) {
+                      int span = w + 120;
+                      int x = (int) ((time / (60 + i * 25) + i * span / 4) % span) - 90;
+                      int y = h / 8 + i * h / 7;
+                      g.fill(x, y, x + 70, y + 8, 0x22B8A8F0);
+                      g.fill(x + 14, y - 6, x + 50, y, 0x22B8A8F0);
                   }
                   // rolling dark hills
                   for (int x = 0; x < w; x += 4) {
@@ -970,6 +1008,243 @@ jobs:
                       }
                   }
                   ci.cancel();
+              }
+          }
+          EOF
+
+          cat > src/main/java/myclient/PackScreen.java << 'EOF'
+          package myclient;
+
+          import com.google.gson.*;
+          import java.net.URI;
+          import java.net.URLEncoder;
+          import java.net.http.*;
+          import java.nio.charset.StandardCharsets;
+          import java.nio.file.*;
+          import java.util.*;
+          import java.util.concurrent.CompletableFuture;
+          import net.minecraft.client.gui.GuiGraphics;
+          import net.minecraft.client.gui.components.Button;
+          import net.minecraft.client.gui.components.EditBox;
+          import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.client.gui.screens.packs.PackSelectionScreen;
+          import net.minecraft.network.chat.Component;
+
+          public class PackScreen extends Screen {
+              private static final HttpClient HTTP = HttpClient.newBuilder()
+                      .followRedirects(HttpClient.Redirect.NORMAL).build();
+              private final Screen parent;
+              private final List<String[]> results = new ArrayList<>();
+              private String query = "";
+              private String status = "Type a name and press Search";
+              private boolean busy;
+
+              public PackScreen(Screen parent) {
+                  super(Component.literal("MoonBun Texture Packs"));
+                  this.parent = parent;
+              }
+
+              @Override
+              protected void init() {
+                  int x = width / 2 - 150;
+                  EditBox box = new EditBox(font, x, 24, 236, 18, Component.literal("Search"));
+                  box.setValue(query);
+                  box.setResponder(s -> query = s);
+                  addRenderableWidget(box);
+                  add("Search", x + 240, 23, 60, this::search);
+                  for (int i = 0; i < results.size(); i++) {
+                      String[] pack = results.get(i);
+                      add("Install", x + 240, 50 + i * 22, 60, () -> install(pack));
+                  }
+                  add("My Packs", x, height - 28, 146, () -> minecraft.setScreen(new PackSelectionScreen(
+                          minecraft.getResourcePackRepository(), repo -> {
+                              minecraft.options.updateResourcePacks(repo);
+                              minecraft.setScreen(this);
+                          }, minecraft.getResourcePackDirectory(), Component.literal("Resource Packs"))));
+                  add("Back", x + 154, height - 28, 146, this::onClose);
+              }
+
+              private void add(String text, int x, int y, int w, Runnable run) {
+                  addRenderableWidget(Button.builder(Component.literal(text), b -> run.run())
+                          .bounds(x, y, w, 20).build());
+              }
+
+              private static String enc(String s) {
+                  return URLEncoder.encode(s, StandardCharsets.UTF_8);
+              }
+
+              private static HttpRequest request(String url) {
+                  return HttpRequest.newBuilder(URI.create(url)).header("User-Agent", "MoonBunClient/1.9").build();
+              }
+
+              private static JsonElement json(String url) throws Exception {
+                  HttpResponse<String> response = HTTP.send(request(url), HttpResponse.BodyHandlers.ofString());
+                  if (response.statusCode() != 200) throw new Exception("Modrinth error " + response.statusCode());
+                  return JsonParser.parseString(response.body());
+              }
+
+              private interface Job {
+                  String run() throws Exception;
+              }
+
+              // network work happens off the game thread
+              private void work(String message, Job job) {
+                  if (busy) return;
+                  busy = true;
+                  status = message;
+                  CompletableFuture.runAsync(() -> {
+                      String done;
+                      try {
+                          done = job.run();
+                      } catch (Exception e) {
+                          done = "Failed: " + e.getMessage();
+                      }
+                      String text = done;
+                      minecraft.execute(() -> {
+                          busy = false;
+                          status = text;
+                          if (minecraft.screen == this) rebuildWidgets();
+                      });
+                  });
+              }
+
+              private void search() {
+                  String wanted = query;
+                  work("Searching...", () -> {
+                      String facets = "[[\"project_type:resourcepack\"],[\"versions:1.21.11\"]]";
+                      JsonArray hits = json("https://api.modrinth.com/v2/search?limit=6&query=" + enc(wanted)
+                              + "&facets=" + enc(facets)).getAsJsonObject().getAsJsonArray("hits");
+                      List<String[]> found = new ArrayList<>();
+                      for (JsonElement hit : hits) {
+                          JsonObject o = hit.getAsJsonObject();
+                          found.add(new String[] {o.get("project_id").getAsString(), o.get("title").getAsString()});
+                      }
+                      minecraft.execute(() -> {
+                          results.clear();
+                          results.addAll(found);
+                      });
+                      return found.isEmpty() ? "Nothing found" : "Results from Modrinth";
+                  });
+              }
+
+              private void install(String[] pack) {
+                  Path folder = minecraft.getResourcePackDirectory();
+                  work("Downloading...", () -> {
+                      JsonArray versions = json("https://api.modrinth.com/v2/project/" + pack[0]
+                              + "/version?game_versions=" + enc("[\"1.21.11\"]")).getAsJsonArray();
+                      if (versions.isEmpty()) return "No 1.21.11 version";
+                      JsonArray files = versions.get(0).getAsJsonObject().getAsJsonArray("files");
+                      JsonObject file = files.get(0).getAsJsonObject();
+                      for (JsonElement f : files) {
+                          if (f.getAsJsonObject().get("primary").getAsBoolean()) file = f.getAsJsonObject();
+                      }
+                      String name = Path.of(file.get("filename").getAsString()).getFileName().toString();
+                      if (!name.endsWith(".zip")) return "That file is not a zip pack";
+                      Path temp = folder.resolve(name + ".part");
+                      HttpResponse<Path> response = HTTP.send(request(file.get("url").getAsString()),
+                              HttpResponse.BodyHandlers.ofFile(temp));
+                      if (response.statusCode() != 200) {
+                          Files.deleteIfExists(temp);
+                          return "Download failed";
+                      }
+                      Files.move(temp, folder.resolve(name), StandardCopyOption.REPLACE_EXISTING);
+                      return "Installed! Turn it on in My Packs";
+                  });
+              }
+
+              @Override
+              public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
+                  super.render(g, mouseX, mouseY, delta);
+                  g.drawCenteredString(font, title, width / 2, 8, 0xFFC4B5FD);
+                  for (int i = 0; i < results.size(); i++) {
+                      g.drawString(font, font.plainSubstrByWidth(results.get(i)[1], 232),
+                              width / 2 - 148, 56 + i * 22, 0xFFFFFFFF);
+                  }
+                  g.drawCenteredString(font, status, width / 2, height - 40, 0xFFAAAAAA);
+              }
+
+              @Override
+              public void onClose() {
+                  minecraft.setScreen(parent);
+              }
+          }
+          EOF
+
+          cat > src/main/java/myclient/Tiers.java << 'EOF'
+          package myclient;
+
+          import com.google.gson.*;
+          import java.net.URI;
+          import java.net.http.*;
+          import java.time.Duration;
+          import java.util.*;
+          import java.util.concurrent.ConcurrentHashMap;
+
+          public class Tiers {
+              private static final HttpClient HTTP = HttpClient.newHttpClient();
+              // empty text means unranked or still loading
+              private static final Map<UUID, String> CACHE = new ConcurrentHashMap<>();
+
+              public static String get(UUID id) {
+                  if (id.version() != 4) return ""; // NPCs and offline accounts have no tier
+                  String known = CACHE.get(id);
+                  if (known != null) return known;
+                  CACHE.put(id, "");
+                  HttpRequest request = HttpRequest.newBuilder(URI.create(
+                                  "https://mctiers.com/api/v2/profile/" + id.toString().replace("-", "")))
+                          .header("User-Agent", "MoonBunClient/2.0").timeout(Duration.ofSeconds(10)).build();
+                  HTTP.sendAsync(request, HttpResponse.BodyHandlers.ofString()).thenAccept(response -> {
+                      if (response.statusCode() == 200) CACHE.put(id, best(response.body()));
+                  }).exceptionally(e -> {
+                      System.err.println("MoonBun tier lookup failed: " + e);
+                      return null;
+                  });
+                  return "";
+              }
+
+              // picks the strongest kit: tier 1 beats tier 5, high (pos 0) beats low
+              private static String best(String body) {
+                  JsonObject rankings = JsonParser.parseString(body).getAsJsonObject().getAsJsonObject("rankings");
+                  if (rankings == null) return "";
+                  int score = 99;
+                  String text = "";
+                  for (Map.Entry<String, JsonElement> entry : rankings.entrySet()) {
+                      JsonObject rank = entry.getValue().getAsJsonObject();
+                      int tier = rank.get("tier").getAsInt();
+                      int pos = rank.get("pos").getAsInt();
+                      if (tier * 2 + pos < score) {
+                          score = tier * 2 + pos;
+                          text = (pos == 0 ? "HT" : "LT") + tier + " " + entry.getKey();
+                      }
+                  }
+                  return text;
+              }
+          }
+          EOF
+
+          cat > src/main/java/myclient/mixin/TierMixin.java << 'EOF'
+          package myclient.mixin;
+
+          import myclient.MyClient;
+          import myclient.Tiers;
+          import net.minecraft.ChatFormatting;
+          import net.minecraft.network.chat.Component;
+          import net.minecraft.world.entity.player.Player;
+          import org.spongepowered.asm.mixin.Mixin;
+          import org.spongepowered.asm.mixin.injection.At;
+          import org.spongepowered.asm.mixin.injection.Inject;
+          import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+          @Mixin(Player.class)
+          public class TierMixin {
+              @Inject(method = "getDisplayName", at = @At("RETURN"), cancellable = true)
+              private void moonbun$tier(CallbackInfoReturnable<Component> cir) {
+                  Player player = (Player) (Object) this;
+                  if (!player.level().isClientSide() || !MyClient.ON.contains("Tiers")) return;
+                  String tier = Tiers.get(player.getUUID());
+                  if (tier.isEmpty()) return;
+                  cir.setReturnValue(Component.literal("[" + tier + "] ")
+                          .withStyle(ChatFormatting.GOLD).append(cir.getReturnValue()));
               }
           }
           EOF
