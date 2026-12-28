@@ -32,7 +32,7 @@ jobs:
           plugins {
               id 'net.fabricmc.fabric-loom-remap' version '1.17-SNAPSHOT'
           }
-          version = '1.7.0'
+          version = '1.8.0'
           repositories {
               maven { url = 'https://maven.blamejared.com/' }
               maven { url = 'https://api.modrinth.com/maven' }
@@ -485,7 +485,7 @@ jobs:
             "required": false,
             "package": "myclient.mixin",
             "compatibilityLevel": "JAVA_21",
-            "client": ["LoadingMixin", "ItemMixin", "OutlineMixin"],
+            "client": ["LoadingMixin", "ItemMixin", "OutlineMixin", "SkyMixin", "TitleLogoMixin"],
             "injectors": { "defaultRequire": 0 }
           }
           EOF
@@ -869,6 +869,107 @@ jobs:
               @ModifyVariable(method = "renderHitOutline", at = @At("HEAD"), argsOnly = true, ordinal = 0)
               private float moonbun$width(float width) {
                   return MyClient.ON.contains("Block Overlay") ? width * 2.5f : width;
+              }
+          }
+          EOF
+
+          cat > src/main/java/myclient/mixin/SkyMixin.java << 'EOF'
+          package myclient.mixin;
+
+          import net.minecraft.client.gui.GuiGraphics;
+          import net.minecraft.client.gui.screens.Screen;
+          import org.spongepowered.asm.mixin.Mixin;
+          import org.spongepowered.asm.mixin.injection.At;
+          import org.spongepowered.asm.mixin.injection.Inject;
+          import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+          @Mixin(Screen.class)
+          public class SkyMixin {
+              @Inject(method = "renderPanorama", at = @At("HEAD"), cancellable = true)
+              private void moonbun$night(GuiGraphics g, float delta, CallbackInfo ci) {
+                  int w = g.guiWidth(), h = g.guiHeight();
+                  g.fillGradient(0, 0, w, h, 0xFF070B1F, 0xFF2A1F55);
+                  long time = System.currentTimeMillis();
+                  java.util.Random random = new java.util.Random(7);
+                  for (int i = 0; i < 140; i++) {
+                      int x = random.nextInt(w), y = random.nextInt(h);
+                      boolean dim = (time / 600 + i) % 9 == 0;
+                      g.fill(x, y, x + 1, y + 1, dim ? 0x66FFFFFF : 0xFFFFFFFF);
+                  }
+                  int r = Math.max(24, h / 5);
+                  int cx = w / 6, cy = h / 3;
+                  for (int dy = -r; dy <= r; dy++) {
+                      int half = (int) Math.sqrt(r * r - dy * dy);
+                      g.fill(cx - half, cy + dy, cx + half, cy + dy + 1, 0xFFF4EFD0);
+                  }
+                  String[] bunny = {
+                      "....##.##...", "....##.##...", "....##.##...", "....##.##...",
+                      "....#####...", "...##.###...", "...######...", "....####....",
+                      "..#######...", ".#########..", "##########..", "###########.",
+                      ".####..####."};
+                  int s = Math.max(1, r / 10);
+                  for (int row = 0; row < bunny.length; row++) {
+                      for (int col = 0; col < 12; col++) {
+                          if (bunny[row].charAt(col) == '#') {
+                              int x = cx - 6 * s + col * s, y = cy - 6 * s + row * s;
+                              g.fill(x, y, x + s, y + s, 0xFF8A82A8);
+                          }
+                      }
+                  }
+                  // rolling dark hills
+                  for (int x = 0; x < w; x += 4) {
+                      int top = h - h / 7 - (int) (Math.sin(x / 55.0) * h / 30);
+                      g.fill(x, top, x + 4, h, 0xFF0B0E1A);
+                  }
+                  ci.cancel();
+              }
+          }
+          EOF
+
+          cat > src/main/java/myclient/mixin/TitleLogoMixin.java << 'EOF'
+          package myclient.mixin;
+
+          import net.minecraft.client.gui.GuiGraphics;
+          import net.minecraft.client.gui.components.LogoRenderer;
+          import org.spongepowered.asm.mixin.Mixin;
+          import org.spongepowered.asm.mixin.injection.At;
+          import org.spongepowered.asm.mixin.injection.Inject;
+          import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+          @Mixin(LogoRenderer.class)
+          public class TitleLogoMixin {
+              @Inject(method = "renderLogo(Lnet/minecraft/client/gui/GuiGraphics;IFI)V",
+                      at = @At("HEAD"), cancellable = true)
+              private void moonbun$logo(GuiGraphics g, int width, float alpha, int top, CallbackInfo ci) {
+                  String[][] letters = {
+                      {"10001", "11011", "10101", "10001", "10001"},
+                      {"01110", "10001", "10001", "10001", "01110"},
+                      {"01110", "10001", "10001", "10001", "01110"},
+                      {"10001", "11001", "10101", "10011", "10001"},
+                      {"11110", "10001", "11110", "10001", "11110"},
+                      {"10001", "10001", "10001", "10001", "01110"},
+                      {"10001", "11001", "10101", "10011", "10001"}
+                  };
+                  int s = 6;
+                  int left = width / 2 - 41 * s / 2;
+                  int a = Math.max(0, Math.min(255, (int) (alpha * 255))) << 24;
+                  // shadow first, then the letters
+                  for (int pass = 0; pass < 2; pass++) {
+                      int shift = pass == 0 ? 3 : 0;
+                      int color = a | (pass == 0 ? 0x3B2A6B : 0xD8CCFF);
+                      for (int i = 0; i < letters.length; i++) {
+                          for (int row = 0; row < 5; row++) {
+                              for (int col = 0; col < 5; col++) {
+                                  if (letters[i][row].charAt(col) == '1') {
+                                      int x = left + (i * 6 + col) * s + shift;
+                                      int y = top + 4 + row * s + shift;
+                                      g.fill(x, y, x + s, y + s, color);
+                                  }
+                              }
+                          }
+                      }
+                  }
+                  ci.cancel();
               }
           }
           EOF
